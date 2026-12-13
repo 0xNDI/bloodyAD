@@ -422,7 +422,7 @@ async def dnsRecord(
     conn: ConnectionHandler,
     name: str,
     data: str,
-    dnstype: Literal["A", "AAAA", "CNAME", "MX", "PTR", "SRV", "TXT"] = "A",
+    dnstype: Literal["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SRV", "TXT"] = "A",
     zone: str = "CurrentDomain",
     zone_type: Literal["DOMAIN","FOREST","LEGACY"] = "DOMAIN",
     zone_raw_dn: str = None,
@@ -476,7 +476,8 @@ async def dnsRecord(
 
     serial = None
     new_dnsrecord_list = None
-    ldap_filter = f"(|(name=@)(name={name}))"
+    escaped_name = utils.escape_filter_chars(name)
+    ldap_filter = f"(|(name=@)(name={escaped_name}))"
     async for entry in ldap.bloodysearch(
         zone_dn,
         ldap_filter=ldap_filter,
@@ -805,14 +806,24 @@ async def uac(conn: ConnectionHandler, target: str, f: list = None):
     LOG.info(f"{f} property flags added to {target}'s userAccountControl")
 
 
-async def user(conn: ConnectionHandler, sAMAccountName: str, newpass: str, ou: str = "DefaultOU", lifetime: int = 0):
+async def user(
+    conn: ConnectionHandler,
+    sAMAccountName: str,
+    newpass: str,
+    ou: str = "DefaultOU",
+    lifetime: int = 0,
+    uac: int = 544,
+    no_password: bool = False,
+):
     """
     Add a new user
 
     :param sAMAccountName: sAMAccountName for new user
-    :param newpass: password for new user
+    :param newpass: password for new user, ignored if no_password is set
     :param ou: Organizational Unit for new user
     :param lifetime: lifetime of new user in seconds, if non-zero creates it as a dynamic object
+    :param uac: userAccountControl flags for new user (e.g. 512 for NORMAL_ACCOUNT)
+    :param no_password: if set, does not add the unicodePwd attribute, useful when only Create Child permission is available
     """
     ldap = await conn.getLdap()
     if ou == "DefaultOU":
@@ -839,9 +850,10 @@ async def user(conn: ConnectionHandler, sAMAccountName: str, newpass: str, ou: s
         "objectClass": ["top", "person", "organizationalPerson", "user"],
         "distinguishedName": user_dn,
         "sAMAccountName": sAMAccountName,
-        "userAccountControl": 544,
-        "unicodePwd": '"%s"' % newpass,
+        "userAccountControl": uac,
     }
+    if not no_password:
+        attr["unicodePwd"] = '"%s"' % newpass
 
     if lifetime > 0:
         attr["objectClass"].append("dynamicObject")
